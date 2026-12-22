@@ -10,7 +10,7 @@ DART_API_KEY = os.environ["DART_API_KEY"].strip()
 NOTION_TOKEN = os.environ["NOTION_TOKEN"].strip()
 NOTION_DATABASE_ID = os.environ["NOTION_DATABASE_ID"].strip()
 
-EXCLUDE_SPAC = True        # 스팩(SPAC) 일정도 보고 싶으면 False로 변경
+EXCLUDE_SPAC = False        # 스팩(SPAC) 일정도 보고 싶으면 False로 변경
 LOOKBACK_DAYS = 60         # 최근 공시 조회 기간 (list.json 비종목별 최대 3개월 한도 내)
 ESTK_LOOKBACK_DAYS = 120   # 정정신고서의 최초접수일 누락 방지용 조회 기간
 KST = timezone(timedelta(hours=9))
