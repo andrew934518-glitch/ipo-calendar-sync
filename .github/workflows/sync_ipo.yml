@@ -1,0 +1,22 @@
+name: Sync IPO Calendar to Notion
+
+on:
+  schedule:
+    - cron: '15 23 * * 0-4'  # KST 평일 오전 08:15
+    - cron: '30 9 * * 1-5'   # KST 평일 오후 18:30
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+        run: python main.py
