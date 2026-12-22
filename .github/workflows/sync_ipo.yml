@@ -1,3 +1,15 @@
+name: Sync IPO Calendar to Notion
+
+on:
+  schedule:
+    - cron: '15 23 * * 0-4'  # KST 평일 오전 08:15 (UTC 일~목 23:15)
+    - cron: '30 9 * * 1-5'   # KST 평일 오후 18:30 (UTC 월~금 09:30)
+  workflow_dispatch:
+
+concurrency:
+  group: ipo-calendar-sync
+  cancel-in-progress: true
+
 jobs:
   sync:
     runs-on: ubuntu-latest
