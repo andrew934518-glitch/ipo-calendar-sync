@@ -28,42 +28,47 @@ PART2_RE = re.compile(r"<TITLE[^>]*>[^<]*제\s*2\s*부\s*발행인에\s*관한\s
 TR_RE = re.compile(r"<TR\b[^>]*>(.*?)</TR>", re.DOTALL | re.IGNORECASE)
 CELL_RE = re.compile(r"<T[DHEU]\b[^>]*>(.*?)</T[DHEU]>", re.DOTALL | re.IGNORECASE)
 
-# 날짜와 '~' 사이에 올 수 있는 요일·오전/오후·시/분 표현 허용
+# 날짜와 기간 구분자 사이에 끼어드는 요일·오전/오후·시/분 표현 허용
 TIME_NOISE = (
-    r"(?:\s*\([^)]{0,10}\))?"
+    r"(?:\s*\([^)]{0,15}\))?"
     r"(?:\s*(?:오전|오후|AM|PM|am|pm))?"
     r"(?:\s*\d{1,2}\s*(?:[:시]\s*\d{0,2}\s*분?)?)?"
     r"(?:\s*(?:오전|오후|AM|PM|am|pm))?"
+    r"(?:\s*\([^)]{0,15}\))?"
 )
+SEP_RE = r"\s*(?:[~∼～〜\-–—]|부터)\s*"
 
 RANGE_FULL_RE = re.compile(
     r"(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?"
     + TIME_NOISE
-    + r"\s*(?:[~∼\-–]|부터)\s*"
+    + SEP_RE
     + r"(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?"
 )
 RANGE_MD_RE = re.compile(
     r"(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?"
     + TIME_NOISE
-    + r"\s*(?:[~∼\-–]|부터)\s*"
+    + SEP_RE
     + r"(?!20\d{2})(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?"
 )
 RANGE_D_RE = re.compile(
     r"(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?"
     + TIME_NOISE
-    + r"\s*(?:[~∼\-–]|부터)\s*"
+    + SEP_RE
     + r"(?!\d{1,2}\s*[월.\-/])(\d{1,2})\s*일"
 )
 SINGLE_DATE_RE = re.compile(r"(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?")
 
-# 표 라벨 및 본문 필터 정규식
-DEMAND_EXCLUDE_RE = re.compile(
-    r"공고|결과|IR|설명회|배정|확정|납입|청약|환불|참가|방법|가격|수량|비율|경쟁률|의무보유|확약|대상|단위|장소|주관"
+DEMAND_HARD_EXCLUDE_RE = re.compile(
+    r"IR|설명회|배정|확정|납입|청약|환불|가격|수량|비율|경쟁률|의무보유|확약|단위|주관|결과"
 )
 DEMAND_FALLBACK_KW_RE = re.compile(
-    r"수요예측\s*(?:일시|기간|일정|실시\s*(?:일시|기간|일정)?|접수\s*(?:일시|기간)|일(?![자별]))"
+    r"수요예측\s*(?:(?:실시|접수|참여|참가|진행|신청)\s*)?(?:일시|기간|일정|일자|일(?![별]))"
 )
-STOP_BOUNDARY_RE = re.compile(r"기업\s*IR|공모가액\s*확정|청약\s*(?:공고|기일|일정)|배정\s*공고|납입\s*기일|환불\s*일")
+DEMAND_START_RE = re.compile(r"수요예측\s*(?:개시|시작)\s*일(?:시|자)?")
+DEMAND_END_RE = re.compile(r"수요예측\s*(?:종료|마감)\s*일(?:시|자)?")
+STOP_BOUNDARY_RE = re.compile(
+    r"기업\s*IR|공모가액\s*확정|청약\s*(?:공고|기일|일정)|배정\s*공고|납입\s*기일|환불\s*일"
+)
 
 LISTING_LABEL_RE = re.compile(
     r"(?:상장|매매개시)\s*(?:\(\s*예정\s*\)|예정)?\s*일(?:정)?(?!\s*(?:로부터|이후|이전|까지|현재|당시|기준|직후|전))"
@@ -114,8 +119,18 @@ def clean_html_text(fragment: str) -> str:
     return WS_RE.sub(" ", TAG_RE.sub(" ", fragment)).strip()
 
 
+def is_demand_label(label: str) -> bool:
+    if "수요예측" not in label:
+        return False
+    if DEMAND_HARD_EXCLUDE_RE.search(label):
+        return False
+    if "공고" in label and not re.search(r"일시|기간|일정|일자|실시|접수|참여|참가", label):
+        return False
+    return True
+
+
 def extract_explicit_date_ranges(text: str, max_days: int = 14):
-    """'~', '-', '부터'로 연결되고 max_days 이내인 (start_dt, end_dt) 후보 목록 추출"""
+    """구분자(~, ～, -, 부터 등)로 연결되고 max_days 이내인 (start_dt, end_dt) 후보 목록 추출"""
     if not text:
         return []
 
@@ -157,8 +172,7 @@ def parse_estk_date_range(text: str):
     cleaned = WS_RE.sub(" ", text)
     single = SINGLE_DATE_RE.search(cleaned)
     if single:
-        y, m, d = map(int, single.groups())
-        dt = make_date(y, m, d)
+        dt = make_date(*map(int, single.groups()))
         if dt:
             return dt.strftime("%Y-%m-%d"), None
 
@@ -281,8 +295,10 @@ def pick_best_demand_range(candidates, sub_start_str: str = None):
             if e <= sub_dt and (sub_dt - s).days <= 45
         ]
         if valid:
-            # 1순위: 청약일에 가장 가까운 종료일 / 2순위(동률 시): 더 짧은 기간 (IR 기간 배제)
-            best_s, best_e = min(valid, key=lambda pair: ((sub_dt - pair[1]).days, (pair[1] - pair[0]).days))
+            best_s, best_e = min(
+                valid,
+                key=lambda pair: ((sub_dt - pair[1]).days, (pair[1] - pair[0]).days),
+            )
             return best_s.strftime("%Y-%m-%d"), (best_e.strftime("%Y-%m-%d") if best_e != best_s else None)
         return None, None
 
@@ -291,7 +307,7 @@ def pick_best_demand_range(candidates, sub_start_str: str = None):
 
 
 def fetch_doc_dates(rcept_no: str, sub_start_str: str = None, pay_start_str: str = None):
-    """document.xml 1회 조회 -> 표 행(<TR>) 우선 파싱으로 수요예측 기간 및 상장예정일 추출"""
+    """document.xml 1회 조회 -> 표 행(<TR>) 우선 파싱 + 분리 표기 대응 + 실패 시 원문 스니펫 로깅"""
     url = "https://opendart.fss.or.kr/api/document.xml"
     try:
         resp = requests.get(url, params={"crtfc_key": DART_API_KEY, "rcept_no": rcept_no}, timeout=60)
@@ -299,15 +315,15 @@ def fetch_doc_dates(rcept_no: str, sub_start_str: str = None, pay_start_str: str
             return None, None, None
 
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-            xml_name = next((n for n in zf.namelist() if n.endswith(".xml")), None)
-            if not xml_name:
+            xml_names = [n for n in zf.namelist() if n.lower().endswith(".xml")]
+            if not xml_names:
                 return None, None, None
-            raw = zf.read(xml_name).decode("utf-8", errors="ignore")
+            target_xml = next((n for n in xml_names if n.endswith(f"{rcept_no}.xml")), None)
+            if not target_xml:
+                target_xml = max(xml_names, key=lambda n: zf.getinfo(n).file_size)
+            raw = zf.read(target_xml).decode("utf-8", errors="ignore")
 
-        # 1) 정정 전/후 비교표(<CORRECTION>) 제거
         body = CORRECTION_RE.sub(" ", raw)
-
-        # 2) '제2부 발행인에 관한 사항' 이전(요약정보 + 제1부 전체)만 유지
         for m in PART2_RE.finditer(body):
             if m.start() > 50_000:
                 body = body[: m.start()]
@@ -318,46 +334,63 @@ def fetch_doc_dates(rcept_no: str, sub_start_str: str = None, pay_start_str: str
         pay_dt = datetime.strptime(pay_start_str, "%Y-%m-%d") if pay_start_str else None
         table_df_candidates = []
         table_listing_candidates = []
+        split_starts, split_ends = [], []
 
-        # 3) Tier 1: XML 표 행(<TR>) 단위로 라벨 칸과 값 칸을 분리해 추출
         for tr_match in TR_RE.finditer(body):
             cells = [clean_html_text(c) for c in CELL_RE.findall(tr_match.group(1))]
             if len(cells) < 2:
                 continue
 
             for idx, label in enumerate(cells[:-1]):
-                if not label or len(label) > 35:
+                if not label or len(label) > 50:
                     continue
                 row_values = " ".join(cells[idx + 1 :])
 
-                # 수요예측 행 판별 ('공고', 'IR', '결과' 등이 없는 순수 수요예측 라벨)
-                if "수요예측" in label and not DEMAND_EXCLUDE_RE.search(label):
+                if is_demand_label(label):
                     table_df_candidates.extend(extract_explicit_date_ranges(row_values, max_days=14))
+                    if DEMAND_START_RE.search(label):
+                        for dm in SINGLE_DATE_RE.finditer(row_values):
+                            dt = make_date(*map(int, dm.groups()))
+                            if dt:
+                                split_starts.append(dt)
+                    if DEMAND_END_RE.search(label):
+                        for dm in SINGLE_DATE_RE.finditer(row_values):
+                            dt = make_date(*map(int, dm.groups()))
+                            if dt:
+                                split_ends.append(dt)
 
-                # 상장예정일 행 판별
                 if pay_dt and LISTING_LABEL_RE.search(label) and "미정" not in row_values:
                     for dm in SINGLE_DATE_RE.finditer(row_values):
-                        y, m, d = map(int, dm.groups())
-                        dt = make_date(y, m, d)
+                        dt = make_date(*map(int, dm.groups()))
                         if dt and 1 <= (dt - pay_dt).days <= 30:
                             table_listing_candidates.append(dt)
+
+        for s in split_starts:
+            for e in split_ends:
+                if 0 <= (e - s).days <= 14:
+                    table_df_candidates.append((s, e))
 
         df_start, df_end = pick_best_demand_range(table_df_candidates, sub_start_str)
         listing_date = min(table_listing_candidates).strftime("%Y-%m-%d") if table_listing_candidates else None
 
-        # 4) Tier 2: 표 행에서 못 찾은 항목만 본문 문장 보조 탐색
         if not df_start or (pay_dt and not listing_date):
             text = clean_html_text(body)
 
             if not df_start:
                 text_df_candidates = []
                 for match in DEMAND_FALLBACK_KW_RE.finditer(text):
-                    window = text[match.end() : match.end() + 160]
+                    window = text[match.end() : match.end() + 200]
                     stop_m = STOP_BOUNDARY_RE.search(window)
                     if stop_m:
                         window = window[: stop_m.start()]
                     text_df_candidates.extend(extract_explicit_date_ranges(window, max_days=14))
                 df_start, df_end = pick_best_demand_range(text_df_candidates, sub_start_str)
+
+                if not df_start:
+                    for i, sm in enumerate(re.finditer(r"수요예측", text)):
+                        if i >= 3:
+                            break
+                        print(f"  [DEBUG 수요예측 원문 {i+1}] {text[sm.start(): sm.start()+140]}")
 
             if pay_dt and not listing_date:
                 text_listing_candidates = []
@@ -366,8 +399,7 @@ def fetch_doc_dates(rcept_no: str, sub_start_str: str = None, pay_start_str: str
                     if LISTING_TBD_RE.match(window):
                         continue
                     for dm in SINGLE_DATE_RE.finditer(window):
-                        y, m, d = map(int, dm.groups())
-                        dt = make_date(y, m, d)
+                        dt = make_date(*map(int, dm.groups()))
                         if dt and 1 <= (dt - pay_dt).days <= 30:
                             text_listing_candidates.append(dt)
                 if text_listing_candidates:
